@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pairs Trading Explorer</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f27; --muted: #667085; --line: #e3e6ec;
+    --a: #2563eb; --b: #f59e0b; --good: #15803d; --bad: #b91c1c; --accent: #4f46e5; --grid: #eceff4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1218; --card:#171b24; --text:#e8ebf1; --muted:#98a2b3; --line:#262c38;
+            --a:#60a5fa; --b:#fbbf24; --good:#4ade80; --bad:#f87171; --accent:#818cf8; --grid:#222836; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; max-width: 760px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .controls { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 22px; }
+  label { display:block; font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+  label b { color: var(--text); float: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row { display:flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  button, .filebtn { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 14px;
+         font: inherit; font-size: 14px; cursor: pointer; }
+  button.secondary, .filebtn.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button:hover, .filebtn:hover { opacity: .88; }
+  .filebtn input { display:none; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
+  .stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .n { font-size: 12px; color: var(--muted); }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  canvas { width: 100%; height: 260px; display:block; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .legend span { display:inline-block; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  .legend i { display:inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+  .callout { border-left: 4px solid var(--accent); }
+  #msg { color: var(--bad); font-size: 13px; }
+  table { border-collapse: collapse; font-size: 13px; width: 100%; }
+  td, th { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pairs Trading Explorer</h1>
+  <p class="sub">Two stocks that move together have a <b>spread</b> (log A &minus; &beta; &middot; log B). When the spread gets unusually wide, bet it will close. Move the sliders, then press <b>Run grid search</b> to see how a setting that looks best in the past can fall apart on data it has not seen.</p>
+
+  <div class="card">
+    <h2>Data</h2>
+    <div class="row" style="margin-top:0">
+      <button id="btnNew">New random pair</button>
+      <label class="filebtn secondary">Upload CSV for stock A<input type="file" id="fileA" accept=".csv"></label>
+      <label class="filebtn secondary">Upload CSV for stock B<input type="file" id="fileB" accept=".csv"></label>
+      <span id="dataInfo" class="note" style="margin:0"></span>
+    </div>
+    <div id="msg"></div>
+    <p class="note">Download CSVs from Yahoo Finance &rarr; Historical Data (for example HDFCBANK.NS and ICICIBANK.NS). Files stay in your browser. Nothing is uploaded anywhere. The demo data is synthetic.</p>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Strategy settings</h2>
+    <div class="controls">
+      <div><label>Lookback window (days) <b id="vLook"></b></label><input type="range" id="look" min="10" max="150" step="5" value="60"></div>
+      <div><label>Entry z-score <b id="vEntry"></b></label><input type="range" id="entry" min="0.5" max="3.5" step="0.1" value="1.5"></div>
+      <div><label>Exit z-score <b id="vExit"></b></label><input type="range" id="exit" min="0" max="2" step="0.1" value="0.5"></div>
+      <div><label>Cost per trade, % <b id="vCost"></b></label><input type="range" id="cost" min="0" max="0.5" step="0.01" value="0.10"></div>
+      <div><label>Train share of data <b id="vTrain"></b></label><input type="range" id="train" min="30" max="85" step="5" value="60"></div>
+    </div>
+    <div class="row">
+      <button id="btnGrid">Run grid search (56 settings, train only)</button>
+      <button id="btnApply" class="secondary" disabled>Apply best-on-train setting</button>
+    </div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="grid2">
+    <div class="card"><h2>Prices (rebased to 1)</h2>
+      <div class="legend"><span><i style="background:var(--a)"></i><b id="nameA">A</b></span><span><i style="background:var(--b)"></i><b id="nameB">B</b></span></div>
+      <canvas id="cPrice"></canvas></div>
+    <div class="card"><h2>Spread = log A &minus; &beta; &middot; log B</h2><canvas id="cSpread"></canvas>
+      <div class="note">Dashed vertical line: where training ends and unseen test data begins.</div></div>
+    <div class="card"><h2>Z-score, entry/exit levels and trades</h2><canvas id="cZ"></canvas>
+      <div class="note">Red lines: entry. Green lines: exit. Dots: trades opened or closed.</div></div>
+    <div class="card"><h2>Cumulative profit (log-spread units)</h2><canvas id="cPnl"></canvas>
+      <div class="note">Anything to the right of the dashed line was never used to pick &beta;.</div></div>
+  </div>
+
+  <div class="grid2" style="margin-top:16px">
+    <div class="card"><h2>Overfitting check: every setting tried</h2><canvas id="cScatter"></canvas>
+      <div class="legend"><span><i style="background:var(--muted)"></i>each setting</span><span><i style="background:var(--bad)"></i>best on train</span><span><i style="background:var(--accent)"></i>your current sliders</span></div>
+      <div class="note">Dots on the dashed diagonal would mean the training result predicted the test result. Dots below it did worse on unseen data.</div></div>
+    <div class="card callout"><h2>How to read this</h2>
+      <div id="grid-summary" class="note" style="margin-top:0">Press <b>Run grid search</b> to try 56 combinations on the training period and see how the winner does on the test period.</div>
+      <p class="note"><b>Half-life</b> is how many days the spread takes to close half its gap to the average. Short (under about 30 days) is good for this strategy.<br>
+      <b>Sharpe</b> is average daily profit divided by its volatility, scaled to a year. Roughly: below 0.5 weak, above 1 decent.<br>
+      <b>Beta</b> is how much of stock B you short for each 1 of stock A, fitted on training data only.</p>
+      <p class="note">Educational only, not financial advice. Profits are in log-spread units and ignore margin, taxes and borrowing costs.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const TD = 252;
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+/* ---------------- random data ---------------- */
+function mulberry(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function randn(r) { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+
+function fakePair(seed) {
+  const r = mulberry(seed), n = TD * 6;
+  let common = 0, gap = 0, na = 0, nb = 0;
+  const a = [], b = [], dates = [];
+  let d = new Date(Date.UTC(2019, 0, 1));
+  for (let i = 0; i < n; i++) {
+    common += 0.0004 + 0.012 * randn(r);
+    gap = gap * 0.95 + 0.012 * randn(r);
+    na += 0.003 * randn(r); nb += 0.003 * randn(r);
+    a.push(100 * Math.exp(common + gap / 2 + na));
+    b.push(80 * Math.exp(0.9 * common - gap / 2 + nb));
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d = new Date(d.getTime() + 864e5);
+    dates.push(d.getTime());
+    d = new Date(d.getTime() + 864e5);
+  }
+  return { dates, a, b, nameA: "Fake A", nameB: "Fake B", synthetic: true };
+}
+
+/* ---------------- CSV ---------------- */
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const head = lines[0].split(",").map(s => s.replace(/"/g, "").trim());
+  const di = head.indexOf("Date");
+  let ci = head.indexOf("Adj Close"); if (ci < 0) ci = head.indexOf("Close");
+  if (di < 0 || ci < 0) throw new Error("CSV needs a Date column and a Close (or Adj Close) column.");
+  const out = new Map();
+  for (let i = 1; i < lines.length; i++) {
+    const c = lines[i].split(",").map(s => s.replace(/"/g, "").trim());
+    const v = parseFloat(c[ci]);
+    if (isFinite(v) && v > 0 && c[di]) out.set(c[di], v);
+  }
+  return out;
+}
+const upload = { A: null, B: null, nameA: "", nameB: "" };
+function readFile(which, file) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      upload[which] = parseCSV(fr.result); upload["name" + which] = file.name.replace(/\.csv$/i, "");
+      $("msg").textContent = "";
+      if (upload.A && upload.B) joinUploads();
+      else $("dataInfo").textContent = "Loaded " + file.name + ". Now upload the other stock.";
+    } catch (e) { $("msg").textContent = e.message; }
+  };
+  fr.readAsText(file);
+}
+function joinUploads() {
+  const keys = [...upload.A.keys()].filter(k => upload.B.has(k)).sort();
+  if (keys.length < 300) { $("msg").textContent = "Only " + keys.length + " common dates. Need at least 300 days (about 1.5 years)."; return; }
+  data = { dates: keys.map(k => Date.parse(k)), a: keys.map(k => upload.A.get(k)), b: keys.map(k => upload.B.get(k)),
+           nameA: upload.nameA, nameB: upload.nameB, synthetic: false };
+  gridResult = null; $("btnApply").disabled = true; render();
+}
+
+/* ---------------- maths ---------------- */
+function ols(x, y) { const n = x.length; let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += x[i]; my += y[i]; } mx /= n; my /= n;
+  let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; }
+  const beta = sxy / sxx; return { beta, alpha: my - beta * mx }; }
+const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1)); };
+function corr(x, y) { const mx = mean(x), my = mean(y); let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < x.length; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; }
+  return sxy / Math.sqrt(sxx * syy); }
+function halfLife(s) { const lag = s.slice(0, -1), diff = s.slice(1).map((v, i) => v - s[i]);
+  const ml = mean(lag); const slope = ols(lag.map(v => v - ml), diff).beta;
+  return slope >= 0 ? Infinity : -Math.log(2) / Math.log(1 + slope); }
+
+function rolling(spread, L) {
+  const z = new Array(spread.length).fill(NaN);
+  let sum = 0, sq = 0;
+  for (let i = 0; i < spread.length; i++) {
+    sum += spread[i]; sq += spread[i] ** 2;
+    if (i >= L) { sum -= spread[i - L]; sq -= spread[i - L] ** 2; }
+    if (i >= L - 1) { const m = sum / L, v = Math.max(0, (sq - L * m * m) / (L - 1)), s = Math.sqrt(v);
+      z[i] = s > 1e-12 ? (spread[i] - m) / s : NaN; }
+  }
+  return z;
+}
+function backtest(spread, beta, L, entry, exit, costFrac) {
+  const z = rolling(spread, L), n = spread.length, pos = new Array(n).fill(0), pnl = new Array(n).fill(0);
+  let cur = 0;
+  for (let i = 0; i < n; i++) {
+    const v = z[i];
+    if (!isNaN(v)) {
+      if (cur === 0) { if (v > entry) cur = -1; else if (v < -entry) cur = 1; }
+      else if (Math.abs(v) < exit || Math.abs(v) > 4) cur = 0;
+    }
+    pos[i] = cur;
+  }
+  let changes = 0;
+  for (let i = 1; i < n; i++) {
+    const held = pos[i - 1], prev = i >= 2 ? pos[i - 2] : 0;     // yesterday's decision earns today's move
+    pnl[i] = held * (spread[i] - spread[i - 1]) - costFrac * (1 + Math.abs(beta)) * Math.abs(held - prev);
+    if (pos[i] !== pos[i - 1]) changes++;
+  }
+  return { z, pos, pnl, trades: Math.floor(changes / 2) };
+}
+function stats(pnl, from, to) {
+  const p = pnl.slice(from, to);
+  if (p.length < 30 || sd(p) === 0) return { sharpe: 0, total: 0, maxdd: 0 };
+  let eq = 0, peak = 0, dd = 0; for (const v of p) { eq += v; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); }
+  return { sharpe: mean(p) / sd(p) * Math.sqrt(TD), total: eq, maxdd: dd };
+}
+
+/* ---------------- state ---------------- */
+let data = fakePair(7), gridResult = null, lastSeed = 7;
+function params() { return { L: +$("look").value, entry: +$("entry").value, exit: +$("exit").value,
+  cost: +$("cost").value / 100, train: +$("train").value / 100 }; }
+function model() {
+  const p = params(), n = data.dates.length, split = Math.floor(n * p.train);
+  const la = data.a.map(Math.log), lb = data.b.map(Math.log);
+  const { beta } = ols(lb.slice(0, split), la.slice(0, split));
+  const spread = la.map((v, i) => v - beta * lb[i]);
+  return { p, n, split, la, lb, beta, spread };
+}
+
+/* ---------------- charts ---------------- */
+function setup(canvas) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+function niceTicks(lo, hi, k) {
+  const span = hi - lo || 1, raw = span / k, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw) || raw;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(v); return out;
+}
+function lineChart(canvas, o) {
+  const { g, w, h } = setup(canvas), L = 46, R = 10, T = 8, B = 22, pw = w - L - R, ph = h - T - B, n = data.dates.length;
+  let lo = Infinity, hi = -Infinity;
+  for (const s of o.series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (const v of (o.hlines || [])) { lo = Math.min(lo, v.y); hi = Math.max(hi, v.y); }
+  const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const X = i => L + i / (n - 1) * pw, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+  g.font = "11px system-ui"; g.textBaseline = "middle"; g.fillStyle = css("--muted"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (const t of niceTicks(lo, hi, 5)) { g.beginPath(); g.moveTo(L, Y(t)); g.lineTo(w - R, Y(t)); g.stroke();
+    g.textAlign = "right"; g.fillText(t.toFixed(Math.abs(t) < 10 ? 2 : 0), L - 6, Y(t)); }
+  g.textAlign = "center"; g.textBaseline = "top"; let lastYear = null;
+  for (let i = 0; i < n; i++) { const yr = new Date(data.dates[i]).getUTCFullYear();
+    if (yr !== lastYear) { lastYear = yr; if (i > 0 || n < 400) g.fillText(yr, X(i), h - B + 6); } }
+  for (const hl of (o.hlines || [])) { g.strokeStyle = hl.color; g.setLineDash(hl.dash ? [4, 4] : []); g.beginPath();
+    g.moveTo(L, Y(hl.y)); g.lineTo(w - R, Y(hl.y)); g.stroke(); }
+  g.setLineDash([]);
+  for (const s of o.series) { g.strokeStyle = s.color; g.lineWidth = s.width || 1.3; g.beginPath(); let started = false;
+    for (let i = 0; i < n; i++) { const v = s.y[i]; if (!isFinite(v)) { started = false; continue; }
+      if (!started) { g.moveTo(X(i), Y(v)); started = true; } else g.lineTo(X(i), Y(v)); } g.stroke(); }
+  if (o.vline != null) { g.strokeStyle = css("--muted"); g.setLineDash([5, 4]); g.lineWidth = 1; g.beginPath();
+    g.moveTo(X(o.vline), T); g.lineTo(X(o.vline), T + ph); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css("--muted"); g.textAlign = "left"; g.textBaseline = "top"; g.fillText("test →", X(o.vline) + 4, T + 2); }
+  if (o.dots) { g.fillStyle = css("--text"); for (const i of o.dots) { g.beginPath(); g.arc(X(i), Y(o.series[0].y[i]), 2.6, 0, 7); g.fill(); } }
+}
+function scatterChart(canvas, pts, best, cur) {
+  const { g, w, h } = setup(canvas), L = 46, R = 12, T = 10, B = 34, pw = w - L - R, ph = h - T - B;
+  const all = pts.flatMap(p => [p.tr, p.te]).concat(cur ? [cur.tr, cur.te] : []);
+  let lo = Math.min(...all, 0), hi = Math.max(...all, 0.5); const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const X = v => L + (v - lo) / (hi - lo) * pw, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+  g.font = "11px system-ui"; g.fillStyle = css("--muted"); g.strokeStyle = css("--grid");
+  for (const t of niceTicks(lo, hi, 5)) {
+    g.beginPath(); g.moveTo(L, Y(t)); g.lineTo(w - R, Y(t)); g.stroke(); g.beginPath(); g.moveTo(X(t), T); g.lineTo(X(t), T + ph); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(t.toFixed(1), L - 6, Y(t));
+    g.textAlign = "center"; g.textBaseline = "top"; g.fillText(t.toFixed(1), X(t), T + ph + 5); }
+  g.fillText("train Sharpe", L + pw / 2, h - 13);
+  g.save(); g.translate(11, T + ph / 2); g.rotate(-Math.PI / 2); g.fillText("test Sharpe", 0, 0); g.restore();
+  g.strokeStyle = css("--muted"); g.setLineDash([5, 4]); g.beginPath(); g.moveTo(X(lo), Y(lo)); g.lineTo(X(hi), Y(hi)); g.stroke(); g.setLineDash([]);
+  const dot = (p, c, r) => { g.fillStyle = c; g.beginPath(); g.arc(X(p.tr), Y(p.te), r, 0, 7); g.fill(); };
+  g.globalAlpha = 0.6; for (const p of pts) dot(p, css("--muted"), 4); g.globalAlpha = 1;
+  if (cur) { dot(cur, css("--accent"), 6); }
+  if (best) dot(best, css("--bad"), 7);
+}
+
+/* ---------------- render ---------------- */
+function fmtPct(v) { return (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%"; }
+function card(k, v, n, cls) { return `<div class="card stat"><div class="k">${k}</div><div class="v ${cls || ""}">${v}</div><div class="n">${n || ""}</div></div>`; }
+
+function render() {
+  const m = model(), { p, n, split, beta, spread } = m;
+  $("vLook").textContent = p.L; $("vEntry").textContent = p.entry.toFixed(1); $("vExit").textContent = p.exit.toFixed(1);
+  $("vCost").textContent = (p.cost * 100).toFixed(2) + "%"; $("vTrain").textContent = Math.round(p.train * 100) + "%";
+  $("nameA").textContent = data.nameA; $("nameB").textContent = data.nameB;
+  $("dataInfo").textContent = (data.synthetic ? "Synthetic demo pair. " : "Your data. ") + n + " days, " +
+    new Date(data.dates[0]).toISOString().slice(0, 10) + " to " + new Date(data.dates[n - 1]).toISOString().slice(0, 10);
+
+  const ret = arr => arr.slice(1).map((v, i) => v / arr[i] - 1);
+  const rho = corr(ret(data.a.slice(0, split)), ret(data.b.slice(0, split)));
+  const hl = halfLife(spread.slice(0, split));
+  const bt = backtest(spread, beta, p.L, p.entry, p.exit, p.cost);
+  const tr = stats(bt.pnl, p.L, split), te = stats(bt.pnl, split, n);
+  const trTrades = (() => { let c = 0; for (let i = 1; i < split; i++) if (bt.pos[i] !== bt.pos[i - 1]) c++; return Math.floor(c / 2); })();
+  const teTrades = bt.trades - trTrades;
+
+  $("stats").innerHTML =
+    card("Return correlation", rho.toFixed(2), "daily, train period") +
+    card("Hedge ratio (beta)", beta.toFixed(2), "short " + beta.toFixed(2) + " of B per 1 of A") +
+    card("Half-life", isFinite(hl) ? hl.toFixed(0) + " days" : "never", isFinite(hl) && hl < 30 ? "fast reversion" : "slow or none", isFinite(hl) && hl < 30 ? "good" : "bad") +
+    card("Train Sharpe", tr.sharpe.toFixed(2), fmtPct(tr.total) + " total · " + trTrades + " trades", tr.sharpe > 0 ? "good" : "bad") +
+    card("Test Sharpe", te.sharpe.toFixed(2), fmtPct(te.total) + " total · " + teTrades + " trades", te.sharpe > 0 ? "good" : "bad") +
+    card("Test max drawdown", fmtPct(te.maxdd), "worst fall from a peak", "bad");
+
+  const rebase = arr => arr.map(v => v / arr[0]);
+  lineChart($("cPrice"), { series: [{ y: rebase(data.a), color: css("--a") }, { y: rebase(data.b), color: css("--b") }], vline: split });
+  const trainMean = mean(spread.slice(0, split));
+  lineChart($("cSpread"), { series: [{ y: spread, color: css("--accent") }], vline: split, hlines: [{ y: trainMean, color: css("--muted"), dash: true }] });
+  const dots = []; for (let i = 1; i < n; i++) if (bt.pos[i] !== bt.pos[i - 1]) dots.push(i);
+  lineChart($("cZ"), { series: [{ y: bt.z, color: css("--accent"), width: 1 }], vline: split, dots: dots.filter(i => isFinite(bt.z[i])),
+    hlines: [{ y: p.entry, color: css("--bad"), dash: true }, { y: -p.entry, color: css("--bad"), dash: true },
+             { y: p.exit, color: css("--good"), dash: true }, { y: -p.exit, color: css("--good"), dash: true }] });
+  let eq = 0; const cum = bt.pnl.map(v => (eq += v));
+  lineChart($("cPnl"), { series: [{ y: cum, color: css("--good"), width: 1.6 }], vline: split, hlines: [{ y: 0, color: css("--muted"), dash: true }] });
+
+  drawScatter(tr, te);
+}
+
+function runGrid() {
+  const m = model(), { p, n, split, beta, spread } = m, rows = [];
+  for (const L of [20, 40, 60, 90]) for (const en of [1, 1.5, 2, 2.5, 3]) for (const ex of [0, 0.5, 1]) {
+    if (ex >= en) continue;
+    const bt = backtest(spread, beta, L, en, ex, p.cost);
+    rows.push({ L, entry: en, exit: ex, tr: stats(bt.pnl, L, split).sharpe, te: stats(bt.pnl, split, n).sharpe });
+  }
+  const best = rows.reduce((a, b) => (b.tr > a.tr ? b : a));
+  const ctr = corr(rows.map(r => r.tr), rows.map(r => r.te)), avgTe = mean(rows.map(r => r.te));
+  gridResult = { rows, best, ctr, avgTe };
+  $("btnApply").disabled = false;
+  $("grid-summary").innerHTML = `<b>${rows.length} settings tried on the training period.</b><br>
+    Best on train: lookback ${best.L}, entry ${best.entry}, exit ${best.exit}.<br>
+    Train Sharpe <b>${best.tr.toFixed(2)}</b> → test Sharpe <b class="${best.te < best.tr * 0.5 ? "bad" : ""}">${best.te.toFixed(2)}</b>.<br>
+    Average test Sharpe across all settings: <b>${avgTe.toFixed(2)}</b>.<br>
+    Correlation between train and test Sharpe: <b>${ctr.toFixed(2)}</b> ${Math.abs(ctr) < 0.3 ? "(weak: training results barely predict test results)" : ""}`;
+  render();
+}
+function drawScatter(tr, te) {
+  const cur = { tr: tr.sharpe, te: te.sharpe };
+  if (!gridResult) { scatterChart($("cScatter"), [], null, cur); return; }
+  scatterChart($("cScatter"), gridResult.rows, gridResult.best, cur);
+}
+
+/* ---------------- events ---------------- */
+for (const id of ["look", "entry", "exit", "cost", "train"]) $(id).addEventListener("input", () => {
+  if (id === "train" || id === "cost") { gridResult = null; $("btnApply").disabled = true; }
+  render(); });
+$("btnGrid").onclick = runGrid;
+$("btnApply").onclick = () => { const b = gridResult.best; $("look").value = b.L; $("entry").value = b.entry; $("exit").value = b.exit; render(); };
+$("btnNew").onclick = () => { lastSeed = Math.floor(Math.random() * 1e6); data = fakePair(lastSeed); gridResult = null;
+  $("btnApply").disabled = true; $("grid-summary").innerHTML = "Press <b>Run grid search</b> to try 56 combinations on the training period."; render(); };
+$("fileA").onchange = e => e.target.files[0] && readFile("A", e.target.files[0]);
+$("fileB").onchange = e => e.target.files[0] && readFile("B", e.target.files[0]);
+window.addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>
